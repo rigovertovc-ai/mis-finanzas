@@ -38,6 +38,19 @@ details::details-content{height:0;overflow:clip;transition:height .42s var(--eas
 </head>
 <body>
 <style>
+/* ===== apertura: el búho se dibuja, abre los ojos y vuela a su sitio mientras suben las tarjetas ===== */
+#intro{position:fixed;inset:0;z-index:90;overflow:hidden;cursor:pointer;animation:ifin 0s 5s forwards}@keyframes ifin{to{visibility:hidden}}
+#intro .if{position:absolute;inset:0;background:radial-gradient(circle at 50% 44%,#1b1f29,#0a0b0e 62%)}
+#intro svg{position:absolute;left:50%;top:44%;width:132px;height:132px;margin:-66px 0 0 -66px;overflow:visible;fill:none;stroke:url(#igo);stroke-width:1.1;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 14px rgba(212,175,55,.28))}
+#intro .tr{stroke-dasharray:1 2;stroke-dashoffset:1.06;animation:itra .75s .08s cubic-bezier(.6,0,.2,1) forwards}#intro .t2{animation-duration:.5s;animation-delay:.42s}#intro .t3{animation-duration:.3s;animation-delay:.7s}@keyframes itra{to{stroke-dashoffset:0}}
+#intro .ni{fill:#ecd48a;stroke:none;transform-box:fill-box;transform-origin:center;animation:ini .34s .86s cubic-bezier(.3,1.7,.5,1) backwards}@keyframes ini{from{transform:scale(0)}}
+#intro .oj{transform-origin:14px 13px;animation:ipar .2s 1.3s ease-in-out}@keyframes ipar{50%{transform:scaleY(.06)}}
+#intro b{position:absolute;left:0;right:0;top:calc(44% + 92px);text-align:center;font-size:23px;font-weight:600;letter-spacing:-.02em;color:#f1f1ee;animation:ite .5s .78s cubic-bezier(.16,1,.3,1) backwards}@keyframes ite{from{opacity:0;transform:translateY(10px);letter-spacing:.08em}}
+@media(prefers-reduced-motion:reduce){#intro{display:none}}
+</style>
+<div id="intro" aria-hidden="true"><div class="if"></div><b>Mis Finanzas</b><svg viewBox="0 0 28 28"><defs><linearGradient id="igo" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f6e6b4"/><stop offset=".55" stop-color="#d4af37"/><stop offset="1" stop-color="#b08c2a"/></linearGradient></defs><path class="tr" pathLength="1" d="M5 4.5 10 7.5h8l5-3v11.500a9 9 0 0 1-18 0z"/><g class="oj"><circle class="tr t2" pathLength="1" cx="10.2" cy="13" r="3"/><circle class="tr t2" pathLength="1" cx="17.8" cy="13" r="3"/><circle class="ni" cx="10.2" cy="13" r="1.25"/><circle class="ni" cx="17.8" cy="13" r="1.25"/></g><path class="tr t3" pathLength="1" d="m14 16.2-1.300 1.800L14 20l1.300-2z"/></svg></div>
+<script>(function(){var e=document.getElementById('intro'),n=performance.getEntriesByType&&performance.getEntriesByType('navigation')[0];/* no sale al recargar ni al abrir un enlace privado */if(/^#llave=/.test(location.hash)||n&&n.type==='reload'||matchMedia('(prefers-reduced-motion:reduce)').matches)e.remove();})()</script>
+<style>
 header{position:sticky;top:0;padding-top:env(safe-area-inset-top);z-index:20;background:rgba(10,11,14,.86);backdrop-filter:blur(16px);border-bottom:1px solid var(--line)}
 .bar{max-width:1080px;margin:auto;height:62px;padding:0 16px;display:flex;align-items:center;gap:2px}
 .yo{margin-right:auto;display:flex;align-items:center;gap:11px;min-height:48px;padding-right:8px;border-radius:14px}
@@ -445,7 +458,7 @@ function duda(t,m,r=''){t=sinN(t).slice(0,160);if(!t)return;S.dudas=juntaD(S.dud
 const textoD=()=>`DUDAS DEL BÚHO (${S.dudas.length})\n`+S.dudas.map(d=>`- [${d.m==='mal'?'respondió otra cosa':'no entendió'}${d.n>1?' x'+d.n:''}] ${d.t}${d.r?'\n   respondió: '+d.r:''}`).join('\n');
 function hDudas(){const l=[...S.dudas].reverse();hoja('Dudas del búho',`<p class="cap">Frases que tu búho no supo resolver. Sirven para mejorarlo. Las cifras se guardan como ceros.</p>${l.length?`<div>${l.map(d=>`<div class="dud"><span><b>${esc(d.t)}</b><small>${d.m==='mal'?'Respondió otra cosa':'No la entendió'}${d.n>1?` · ${d.n} veces`:''} · ${fCorta(d.fecha)}</small></span><button class="hb" data-a="dudax" data-id="${esc(d.id)}" aria-label="Borrar esta frase">${ic('x')}</button></div>`).join('')}</div><button class="btn o" data-a="dudac">${ic('dup')}Copiar las dudas</button><button class="btn d" data-a="dudat">${ic('trash')}Borrar todas</button>`:'<p class="vacio">Todavía no hay ninguna.</p>'}`)}
 const DUD={dudas:()=>hDudas(),dudax(d){S.dudas=S.dudas.filter(x=>x.id!==d.id);guardaD();hDudas()},dudat(){const a=S.dudas;S.dudas=[];guardaD();hDudas();toast('Dudas borradas','Deshacer',()=>{S.dudas=a;guardaD();if(dlg.open)hDudas()},4000)},async dudac(){try{await navigator.clipboard.writeText(textoD());toast('Copiadas. Ya puedes pegarlas')}catch{queja('No se pudieron copiar.')}}};
-function inicia(){carga();S.listo=true;pinta();if(LL)sinc()}
+function inicia(){carga();S.listo=true;pinta();situa();abreIntro();if(LL)sinc()}
 
 /* ===== piezas ===== */
 const VIS=[['patrimonio','Patrimonio','home'],['movimientos','Movimientos','list'],0,['metas','Metas','meta'],['analitica','Analítica','graf']];
@@ -601,6 +614,19 @@ const saludo=()=>{const h=new Date().getHours();return h>=6&&h<13?'Buenos días'
 function saluda(){document.documentElement.dataset.dp=DP();$('#yo-a').innerHTML=avatar(S.perfil);$('#yo-s').textContent=saludo();$('#yo-n').textContent=S.perfil.nombre||'Mis Finanzas'}
 setInterval(saluda,60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)saluda()});
 
+/* ===== apertura ===== */
+function abreIntro(){const e=$('#intro');if(!e)return;const s=e.querySelector('svg'),t0=performance.now();let ya=false;
+ const vuela=()=>{if(ya)return;ya=true;clearTimeout(t);const o=$('#orbe'),v=$('#app'),op={duration:620,easing:'cubic-bezier(.5,0,.15,1)',fill:'forwards'};
+  e.style.pointerEvents='none';e.querySelector('.if').animate([{opacity:1},{opacity:0}],{duration:420,easing:'ease-out',fill:'forwards'});e.querySelector('b').animate([{opacity:1},{opacity:0}],{duration:180,fill:'forwards'});
+  /* las cifras vuelven a contar y las tarjetas suben una a una */
+  NUM.clear();BAR.clear();vivos(v);
+  const sube=(l,y,d0)=>l.filter(aLaVista).forEach((x,i)=>x.animate([{translate:`0 ${y}px`,opacity:0},{opacity:1,offset:.16},{translate:'0 0',opacity:1}],{duration:640,delay:d0+i*75,easing:SUAVE,fill:'backwards'}));
+  sube($$('#pila .tj'),90,60);sube($$('#app .dos>div:last-child>*,#app .pista,#app .panel.vacio'),46,240);sube([$('#dock')],80,120);
+  const fin=()=>{o.style.opacity='';e.remove();if(!o.hidden)o.animate([{scale:1},{scale:1.16},{scale:1}],{duration:320,easing:'ease-out'})};
+  if(o.hidden){s.animate([{opacity:1,transform:'none'},{opacity:0,transform:'scale(1.12)'}],{...op,duration:320}).onfinish=fin;return}
+  const a=s.getBoundingClientRect(),b=o.querySelector('svg').getBoundingClientRect(),dx=b.left+b.width/2-a.left-a.width/2,dy=b.top+b.height/2-a.top-a.height/2,k=b.width/a.width;o.style.opacity=0;
+  s.style.animation='none';s.animate([{transform:'none'},{transform:`translate(${dx*.25}px,${dy*.08-26}px) scale(${1-(1-k)*.35})`,offset:.32},{transform:`translate(${dx}px,${dy}px) scale(${k})`}],op).onfinish=fin};
+ const t=setTimeout(vuela,Math.max(0,1680-(t0-(e._t0??0))));e.addEventListener('click',vuela)}
 /* ===== burbuja flotante: se arrastra libre y un muelle la lleva al borde más cercano ===== */
 const orbe=$('#orbe'),O={x:0,y:0,vx:0,vy:0,raf:0,fin:0,g:null},LADO=48,MARG=12;
 const ancho=()=>document.documentElement.clientWidth,lim=(v,a,b)=>Math.max(a,Math.min(Math.max(a,b),v));
