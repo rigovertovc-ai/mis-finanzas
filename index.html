@@ -447,7 +447,7 @@ function guarda(cambio,fn){const antes={cuentas:S.cuentas,proyectos:S.proyectos,
  Object.assign(S,antes);pinta();queja('No se pudo guardar: este navegador no tiene espacio o no lo permite.');return Promise.resolve(false)}
 const refs=null,db={cuentas:l=>guarda(()=>S.cuentas=l,()=>refs.c.set({items:l})),proyectos:l=>guarda(()=>S.proyectos=l,()=>refs.p.set({items:l})),
  tasas:t=>guarda(()=>S.tasas=t,()=>refs.a.set(aj())),limites:l=>guarda(()=>S.limites=l,()=>refs.a.set(aj())),
- mov:m=>guarda(()=>S.movs=S.movs.filter(x=>x.id!==m.id).concat(m),()=>refs.m.doc(m.id).set(m)),
+ mov:m=>guarda(()=>S.movs=S.movs.filter(x=>x.id!==m.id).concat(m),()=>refs.m.doc(m.id).set(m)).then(ok=>{if(ok&&m.cuenta)setTimeout(()=>avisaCaja(m.cuenta),900);return ok}),
  perfil:(p,t)=>guarda(()=>{S.perfil=p;S.tasas=t},()=>refs.a.set(aj())),
  borra:id=>guarda(()=>S.movs=S.movs.filter(x=>x.id!==id),()=>refs.m.doc(id).delete())};
 /* dudas del búho: lo que no supo resolver, sin cifras. Van en su propio documento, aparte de las cuentas */
@@ -458,7 +458,7 @@ function duda(t,m,r=''){t=sinN(t).slice(0,160);if(!t)return;S.dudas=juntaD(S.dud
 const textoD=()=>`DUDAS DEL BÚHO (${S.dudas.length})\n`+S.dudas.map(d=>`- [${d.m==='mal'?'respondió otra cosa':'no entendió'}${d.n>1?' x'+d.n:''}] ${d.t}${d.r?'\n   respondió: '+d.r:''}`).join('\n');
 function hDudas(){const l=[...S.dudas].reverse();hoja('Dudas del búho',`<p class="cap">Frases que tu búho no supo resolver. Sirven para mejorarlo. Las cifras se guardan como ceros.</p>${l.length?`<div>${l.map(d=>`<div class="dud"><span><b>${esc(d.t)}</b><small>${d.m==='mal'?'Respondió otra cosa':'No la entendió'}${d.n>1?` · ${d.n} veces`:''} · ${fCorta(d.fecha)}</small></span><button class="hb" data-a="dudax" data-id="${esc(d.id)}" aria-label="Borrar esta frase">${ic('x')}</button></div>`).join('')}</div><button class="btn o" data-a="dudac">${ic('dup')}Copiar las dudas</button><button class="btn d" data-a="dudat">${ic('trash')}Borrar todas</button>`:'<p class="vacio">Todavía no hay ninguna.</p>'}`)}
 const DUD={dudas:()=>hDudas(),dudax(d){S.dudas=S.dudas.filter(x=>x.id!==d.id);guardaD();hDudas()},dudat(){const a=S.dudas;S.dudas=[];guardaD();hDudas();toast('Dudas borradas','Deshacer',()=>{S.dudas=a;guardaD();if(dlg.open)hDudas()},4000)},async dudac(){try{await navigator.clipboard.writeText(textoD());toast('Copiadas. Ya puedes pegarlas')}catch{queja('No se pudieron copiar.')}}};
-function inicia(){carga();S.listo=true;pinta();situa();abreIntro();if(LL)sinc()}
+function inicia(){carga();S.listo=true;pinta();situa();abreIntro();setTimeout(preguntaCaja,3600);if(LL)sinc()}
 
 /* ===== piezas ===== */
 const VIS=[['patrimonio','Patrimonio','home'],['movimientos','Movimientos','list'],0,['metas','Metas','meta'],['analitica','Analítica','graf']];
@@ -469,6 +469,25 @@ function fila(m){const c=icoM(m),g=m.tipo==='gasto',p=pro(m.proyecto),mm=monM(m)
  const s=[m.tipo==='transferencia'?`${cta(m.cuenta)?.nombre||'?'} → ${cta(m.destino)?.nombre||'?'}`:cta(m.cuenta)?.nombre,g?c.n:'',m.nota&&p?p.nombre:''].filter(Boolean).join(' · ');
  return`<button class="mv" data-a="mov" data-id="${esc(m.id)}"><span class="ic" style="--k:${c.k}">${ic(c.i)}</span><span><span class="t">${esc(titulo(m))}</span>${s?`<small>${esc(s)}</small>`:''}</span><span class="m n ${m.tipo==='ingreso'?'mas':''}">${g||(m.tipo==='ajuste'&&!pos)?'−':pos?'+':''}${eur(Math.abs(m.importe),m.tipo==='asignar'||m.tipo==='liberar'?'':mm)}${m.tipo!=='asignar'&&m.tipo!=='liberar'&&mm!==DP()&&tasa(mm)?`<small>≈ ${eur(Math.abs(val(m)))}</small>`:''}</span></button>`}
 const activas=()=>S.cuentas.filter(c=>!c.archivada),propias=()=>activas().filter(c=>!c.de),ajenas=()=>activas().filter(c=>c.de);
+/* efectivo: «casa» es lo guardado en casa; el resto del saldo es lo que llevas en mano */
+const esCaja=c=>!!c&&c.tipo==='efectivo'&&!c.de,partido=c=>esCaja(c)&&Number.isFinite(c.casa),enMano=(c,R)=>R.cs[c.id]-(c.casa||0);
+const ponCasa=(id,v)=>db.cuentas(S.cuentas.map(c=>c.id===id?{...c,casa:Math.max(0,Math.round(v))}:c));
+const pieCaja=(c,R)=>{const m=mon(c),v=enMano(c,R);return v<0?`Faltan ${eur(-v,m)} en mano · En casa ${eur(c.casa,m)}`:`En mano ${eur(v,m)} · En casa ${eur(c.casa,m)}`};
+/* la primera vez: cuánto llevas en mano; el resto está en casa */
+function hParte(id,ini){const c=cta(id);if(!esCaja(c))return;const R=calc(),t=R.cs[id],m=mon(c);if(t<=0)return queja('Aún no tienes efectivo que repartir.');
+ hoja('¿Cuánto llevas en mano?',`<form id="fj" novalidate>${impH(partido(c)&&enMano(c,R)>=0?enMano(c,R):null,m)}<p class="cap" id="j-p" style="text-align:center">Tienes ${eur(t,m)} en efectivo. Lo que no lleves en mano se quedará en casa.</p><p class="err" id="f-err" role="alert"></p><button class="btn o">Guardar</button>${ini?'<button type="button" class="btn" data-a="cierra">Ahora no</button>':''}</form>`,()=>{ponSim(m);
+  $('#f-imp').oninput=()=>{const v=leer($('#f-imp').value);$('#j-p').textContent=v>=0&&v<=t?`En mano ${eur(v,m)} · En casa ${eur(t-v,m)}`:`Tienes ${eur(t,m)} en efectivo.`};
+  $('#fj').onsubmit=e=>{e.preventDefault();const v=$('#f-imp').value.trim()?leer($('#f-imp').value):null;if(v==null||v<0)return $('#f-err').textContent='Escribe cuánto llevas en mano. Si no llevas nada, pon 0.';if(v>t)return $('#f-err').textContent=`Es más de lo que tienes en efectivo (${eur(t,m)}).`;cierra();ponCasa(id,t-v).then(ok=>ok&&toast('Efectivo repartido'))}})}
+/* mover entre la mano y la casa: no cambia el saldo ni el dinero libre */
+function hMueve(id,coge=true){const c=cta(id);if(!partido(c))return hParte(id);const R=calc(),m=mon(c),M=Math.max(0,enMano(c,R));let cg=coge;
+ hoja('Mover efectivo',`<form id="fj" novalidate><div class="seg2" role="group" aria-label="Qué haces"><button type="button" data-v="1">Coger de casa</button><button type="button" data-v="0">Guardar en casa</button></div>${impH(null,m)}<p class="cap" id="j-p" style="text-align:center"></p><button type="button" class="lk" id="j-t" style="justify-content:center"></button><p class="err" id="f-err" role="alert"></p><button class="btn o">Mover</button><button type="button" class="lk" data-a="parte" data-id="${esc(id)}" style="justify-content:center;color:var(--mute)">Corregir lo que llevo en mano</button></form>`,()=>{ponSim(m);const hay=()=>cg?c.casa:M,ver=()=>{$$('#fj [data-v]').forEach(b=>b.setAttribute('aria-pressed',(b.dataset.v==='1')===cg));$('#j-t').textContent=`Todo: ${eur(hay(),m)}`;const v=leer($('#f-imp').value)||0,k=cg?v:-v;$('#j-p').textContent=`En mano ${eur(enMano(c,R)+k,m)} · En casa ${eur(c.casa-k,m)}`};ver();
+  $$('#fj [data-v]').forEach(b=>b.onclick=()=>{cg=b.dataset.v==='1';ver()});$('#f-imp').oninput=ver;$('#j-t').onclick=()=>{$('#f-imp').value=plano(hay());ver()};
+  $('#fj').onsubmit=e=>{e.preventDefault();const v=leer($('#f-imp').value);if(!(v>0))return $('#f-err').textContent='Escribe un importe válido.';if(v>hay())return $('#f-err').textContent=`${cg?'En casa':'En mano'} solo hay ${eur(hay(),m)}.`;const a=c.casa;cierra();ponCasa(id,a+(cg?-v:v)).then(ok=>ok&&toast(cg?'Cogido de casa':'Guardado en casa','Deshacer',()=>ponCasa(id,cta(id).casa+(cg?v:-v))))}})}
+/* si has pagado más de lo que llevabas, lo normal es que lo cogieras de casa */
+const faltaMano=id=>{const c=cta(id);if(!partido(c)||!c.casa)return 0;const v=-enMano(c,calc());return v>0?Math.min(v,c.casa):0};
+const cogeFalta=id=>{const v=faltaMano(id);if(v)ponCasa(id,cta(id).casa-v).then(ok=>ok&&toast('Cogido de casa'))};
+const avisaCaja=id=>{const v=faltaMano(id);if(v&&!dlg.open)pregunta('No te alcanza lo que llevas en mano',`Has apuntado ${eur(v,mon(cta(id)))} más de lo que llevabas. ¿Los cogiste de casa?`,'Sí, de casa',()=>cogeFalta(id))};
+function preguntaCaja(){const c=propias().find(c=>esCaja(c)&&!partido(c));if(!c||ls.get('casaPreg','')||dlg.open||document.hidden||calc().cs[c.id]<=0)return;ls.set('casaPreg',1);hParte(c.id,true)}
 /* lo que está a nombre de otra persona se enseña dentro de la tarjeta de la que salió el dinero */
 const madre=c=>{const m=[...S.movs].sort(cron).find(m=>m.tipo==='transferencia'&&m.destino===c.id&&propias().some(p=>p.id===m.cuenta));return m?m.cuenta:''},hijas=id=>ajenas().filter(c=>madre(c)===id);
 /* suma en la moneda de la tarjeta, o en la principal si hay varias monedas */
@@ -483,7 +502,7 @@ function limDia(){const L=S.perfil.lim,v=L&&conv(L.v,L.m);if(!v)return'';const g
 function vPatrimonio(R){
  const ids=pilaIds(),n=ids.length,D=diario(R),pct=D.dia?Math.min(100,D.g/D.dia*100):D.g?100:0,ult=orden().filter(m=>m.nota!=='Saldo inicial').slice(0,6);
  return`<div class="dos"><div><div class="cab"><div><h1>Patrimonio total</h1><div class="tot n" ${cif('total',R.total)}</div></div></div>
- <div class="pila" id="pila" style="--c:${n}">${ids.map((id,k)=>{const c=cta(id),m=mon(c),s=R.cs[id],hs=hijas(id);return`<div class="tj ${k===n-1?'fr':''}" role="button" tabindex="0" data-id="${esc(id)}" style="--s:${k};z-index:${k+1};${metal(c)}" aria-label="${esc(c.nombre)}, ${eur(s,m)}. ${k===n-1?'Ver detalle':'Traer al frente'}. Alt y flechas para mover"><div class="r1"><b>${esc(c.nombre)}</b>${hs.length?`<span class="hj2">${ic('users')}</span>`:''}<span class="mini n">${eur(s,m)}</span>${n>1?`<span class="grip" data-grip>${GRIP}</span>`:''}</div>${CHIP}<div class="sal n" ${cif('tj-'+id,s,m)}</div><div class="pie2 n">${m!==DP()?(tasa(m)?'≈ '+eur(R.cb[id]):'Falta el tipo de cambio'):c.tipo==='efectivo'?'Dinero en mano':'Saldo disponible'}${hs.length?` · ${sumaH(hs,R,m)} a nombre de otros`:''}</div><span class="gl"></span></div>`}).join('')}</div>
+ <div class="pila" id="pila" style="--c:${n}">${ids.map((id,k)=>{const c=cta(id),m=mon(c),s=R.cs[id],hs=hijas(id);return`<div class="tj ${k===n-1?'fr':''}" role="button" tabindex="0" data-id="${esc(id)}" style="--s:${k};z-index:${k+1};${metal(c)}" aria-label="${esc(c.nombre)}, ${eur(s,m)}. ${k===n-1?'Ver detalle':'Traer al frente'}. Alt y flechas para mover"><div class="r1"><b>${esc(c.nombre)}</b>${hs.length?`<span class="hj2">${ic('users')}</span>`:''}<span class="mini n">${eur(s,m)}</span>${n>1?`<span class="grip" data-grip>${GRIP}</span>`:''}</div>${CHIP}<div class="sal n" ${cif('tj-'+id,s,m)}</div><div class="pie2 n">${m!==DP()?(tasa(m)?'≈ '+eur(R.cb[id]):'Falta el tipo de cambio'):partido(c)?pieCaja(c,R):c.tipo==='efectivo'?'Dinero en efectivo':'Saldo disponible'}${m!==DP()&&partido(c)?' · '+pieCaja(c,R):''}${hs.length?` · ${sumaH(hs,R,m)} a nombre de otros`:''}</div><span class="gl"></span></div>`}).join('')}</div>
  ${n>1?`<p class="pista">${GRIP}Mantén pulsado para reordenar</p>`:''}
  ${(l=>l.length?`<section class="panel" style="padding-bottom:6px"><h2>A nombre de otros</h2>${filasH(l,R)}</section>`:'')(ajenas().filter(c=>!madre(c)))}</div>
  <div><section class="panel liq" aria-label="Liquidez operativa"><div class="f"><div><span class="cap">Dinero libre</span><strong class="n" ${R.libre<0?'style="color:var(--neg)"':''} ${cif('libre',R.libre)}</strong></div><div><span class="cap">Para cada día</span><strong class="n"><span ${cif('dia',D.dia)}</span><span class="cap" style="letter-spacing:0">/día</span></strong></div></div>
@@ -816,8 +835,8 @@ const COL=['#d4af37','#6366f1','#0ea371','#c2410c','#db2777','#0e7490'];
 function fMeta(p){let k=p?.color||COL[0];const cs=COL.includes(k)?COL:[k,...COL.slice(0,5)];hoja(p?'Editar meta':'Nueva meta',`<form id="fp" novalidate><label>Nombre<input id="p-n" maxlength="40" autocomplete="off" placeholder="Ej.: Viaje a Lisboa" value="${esc(p?.nombre)}"></label><label>Objetivo en ${nomDP()}<input id="p-m" inputmode="decimal" autocomplete="off" placeholder="Déjalo vacío si no hay objetivo fijo" value="${p?.meta?esc(plano(aP(p.meta))):''}"></label>${p?'':`<label>Apartar ahora (opcional)<input id="p-a" inputmode="decimal" autocomplete="off" placeholder="0,00"><span class="cap">Sale de tu dinero libre: ${eur(calc().libre)}</span></label>`}<div class="lb">Color<div class="col">${cs.map((c,i)=>`<button type="button" data-k="${esc(c)}" style="--k:${esc(c)}" aria-label="Color ${i+1}" aria-pressed="${c===k}"></button>`).join('')}</div></div>${pieF(0,p?'Guardar cambios':'Crear meta')}${p&&!S.movs.some(m=>m.proyecto===p.id)?`<button type="button" class="btn d" id="p-del">${ic('trash')}Eliminar meta</button>`:''}</form>`,()=>{if($('#p-del'))$('#p-del').onclick=()=>pregunta('Eliminar meta',`Vas a eliminar «${esc(p.nombre)}». No tiene movimientos.`,'Eliminar',()=>db.proyectos(S.proyectos.filter(x=>x.id!==p.id)).then(ok=>ok&&toast('Meta eliminada')));const F=$('#fp');F.onclick=e=>{const b=e.target.closest('[data-k]');if(b){k=b.dataset.k;$$('#fp [data-k]').forEach(x=>x.setAttribute('aria-pressed',x===b))}};
  F.onsubmit=e=>{e.preventDefault();const n=$('#p-n').value.trim(),t=$('#p-m').value.trim(),m=t?leer(t):0;if(!n)return $('#f-err').textContent='Ponle un nombre.';if(m==null||m<0)return $('#f-err').textContent='El objetivo no es un importe válido.';const ta=$('#p-a')?.value.trim(),ap=ta?leer(ta):0;if(ap==null||ap<0)return $('#f-err').textContent='El importe a apartar no es válido.';const q={...(p||{id:nid(),creado:Date.now(),completado:false}),nombre:n,meta:deP(m,aP(p?.meta),p?.meta),color:k};cierra();db.proyectos(p?S.proyectos.map(x=>x.id===p.id?q:x):[...S.proyectos,q]).then(ok=>{if(!ok)return;if(ap)db.mov({id:nid(),creado:Date.now(),tipo:'asignar',fecha:hoy(),proyecto:q.id,importe:deP(ap),nota:''});toast(p?'Meta actualizada':'Meta creada')})};ABI={k:'meta',o:p}})}
 function fCuenta(c){hoja(c?'Editar cuenta':'Nueva cuenta',`<form id="fc" novalidate><label>Nombre<input id="c-n" maxlength="30" autocomplete="off" placeholder="Ej.: Cuenta de ahorro" value="${esc(c?.nombre)}"></label><div class="r2"><label>Tipo<select id="c-t">${[['banco','Banco'],['tarjeta','Tarjeta'],['efectivo','Efectivo'],['otro','Otra']].map(([k,n])=>`<option value="${k}" ${c?.tipo===k?'selected':''}>${n}</option>`).join('')}</select></label><label>Moneda<select id="c-m" ${c&&S.movs.some(m=>m.cuenta===c.id||m.destino===c.id)?'disabled':''}>${Object.entries(MON).map(([k,x])=>`<option value="${k}" ${mon(c)===k?'selected':''}>${x[1]}</option>`).join('')}</select></label></div><label>A nombre de otra persona (opcional)<input id="c-de" maxlength="24" autocomplete="off" placeholder="Vacío si está a tu nombre" value="${esc(c?.de)}"></label>${c?'':'<label>Saldo actual<input id="c-s" inputmode="decimal" autocomplete="off" placeholder="0,00"></label>'}${pieF(0,c?'Guardar cambios':'Crear cuenta')}${c?`<button type="button" class="btn" id="c-ar">${c.archivada?'Recuperar cuenta':'Archivar cuenta'}</button>`:''}</form>`,()=>{if(c)$('#c-ar').onclick=()=>{const s=calc().cs[c.id];if(!c.archivada&&s)return $('#f-err').textContent=`Tiene ${eur(s,mon(c))}. Pásalo a otra cuenta o ajusta el saldo a 0 antes de archivarla.`;cierra();db.cuentas(S.cuentas.map(x=>x.id===c.id?{...x,archivada:!c.archivada}:x)).then(ok=>ok&&toast(c.archivada?'Cuenta recuperada':'Cuenta archivada'))};$('#fc').onsubmit=async e=>{e.preventDefault();const n=$('#c-n').value.trim(),t=$('#c-s')?.value.trim(),s=t?leer(t):0,m=$('#c-m').value;if(!n)return $('#f-err').textContent='Ponle un nombre.';if(s==null)return $('#f-err').textContent='El saldo no es un importe válido.';
- const q={...(c||{id:nid(),archivada:false}),nombre:n,tipo:$('#c-t').value};if(m==='EUR')delete q.moneda;else q.moneda=m;const de=$('#c-de').value.trim();if(de)q.de=de;else delete q.de;cierra();if(!await db.cuentas(c?S.cuentas.map(x=>x.id===c.id?q:x):[...S.cuentas,q]))return;if(s)await db.mov(congela({id:nid(),creado:Date.now(),tipo:'ajuste',fecha:hoy(),cuenta:q.id,importe:s,objetivo:s,nota:'Saldo inicial'}));toast(m!=='EUR'&&!tasa(m)?'Guardada. Pon su tipo de cambio en Configuración.':'Cuenta guardada')};ABI={k:'cuenta',o:c}})}
-function hCuenta(id){const c=cta(id);if(!c)return;const R=calc(),l=orden().filter(m=>m.cuenta===id||m.destino===id),m=mon(c);hoja(c.nombre,`<div><div class="tot n">${eur(R.cs[id],m)}</div>${m!==DP()?`<span class="cap n">${tasa(m)?'≈ '+eur(R.cb[id]):'Falta el tipo de cambio'}</span>`:''}${c.de?`<p class="cap" style="margin-top:6px">A nombre de ${esc(c.de)}. Es tuyo, pero no cuenta en tu dinero libre.</p>`:''}</div><div class="ac4">${c.de?'':`<button class="btn" data-a="c-gasto" data-id="${esc(id)}">${ic('out')}Gasto</button><button class="btn" data-a="c-ingreso" data-id="${esc(id)}">${ic('inn')}Ingreso</button>`}${activas().length>1?`<button class="btn" data-a="c-transf" data-id="${esc(id)}">${ic('swap')}${c.de?'Me lo devuelve':'Transferir'}</button>`:''}<button class="btn" data-a="c-ajuste" data-id="${esc(id)}">${ic('adj')}Ajustar</button><button class="btn" data-a="c-editar" data-id="${esc(id)}">${ic('edit')}Editar</button></div>${(h=>h.length?`<div><div class="pi"><h2>A nombre de otros</h2><strong class="n" style="font-size:17px">${sumaH(h,R,m)}</strong></div><p class="cap" style="margin:3px 0">Es tuyo, pero ya no está en este saldo ni en tu dinero libre.</p>${filasH(h,R)}</div>`:'')(hijas(id))}<div>${l.slice(0,30).map(fila).join('')||'<p class="cap">Sin movimientos todavía.</p>'}${l.length>30?`<button class="lk" data-a="busq" data-q="${esc(c.nombre)}">Ver los ${l.length}</button>`:''}</div>`)}
+ const q={...(c||{id:nid(),archivada:false}),nombre:n,tipo:$('#c-t').value};if(m==='EUR')delete q.moneda;else q.moneda=m;const de=$('#c-de').value.trim();if(de)q.de=de;else delete q.de;if(!esCaja(q))delete q.casa;cierra();if(!await db.cuentas(c?S.cuentas.map(x=>x.id===c.id?q:x):[...S.cuentas,q]))return;if(s)await db.mov(congela({id:nid(),creado:Date.now(),tipo:'ajuste',fecha:hoy(),cuenta:q.id,importe:s,objetivo:s,nota:'Saldo inicial'}));toast(m!=='EUR'&&!tasa(m)?'Guardada. Pon su tipo de cambio en Configuración.':'Cuenta guardada')};ABI={k:'cuenta',o:c}})}
+function hCuenta(id){const c=cta(id);if(!c)return;const R=calc(),l=orden().filter(m=>m.cuenta===id||m.destino===id),m=mon(c);hoja(c.nombre,`<div><div class="tot n">${eur(R.cs[id],m)}</div>${m!==DP()?`<span class="cap n">${tasa(m)?'≈ '+eur(R.cb[id]):'Falta el tipo de cambio'}</span>`:''}${c.de?`<p class="cap" style="margin-top:6px">A nombre de ${esc(c.de)}. Es tuyo, pero no cuenta en tu dinero libre.</p>`:''}</div><div class="ac4">${c.de?'':`<button class="btn" data-a="c-gasto" data-id="${esc(id)}">${ic('out')}Gasto</button><button class="btn" data-a="c-ingreso" data-id="${esc(id)}">${ic('inn')}Ingreso</button>`}${activas().length>1?`<button class="btn" data-a="c-transf" data-id="${esc(id)}">${ic('swap')}${c.de?'Me lo devuelve':'Transferir'}</button>`:''}<button class="btn" data-a="c-ajuste" data-id="${esc(id)}">${ic('adj')}Ajustar</button><button class="btn" data-a="c-editar" data-id="${esc(id)}">${ic('edit')}Editar</button></div>${partido(c)?`<div><div class="dato n" style="grid-template-columns:1fr 1fr"><div><small>En mano</small><b ${enMano(c,R)<0?'style="color:var(--neg)"':''}>${eur(enMano(c,R),m)}</b></div><div><small>En casa</small><b>${eur(c.casa,m)}</b></div></div>${faltaMano(id)?`<p class="cap" style="margin:9px 0 0">Has apuntado más de lo que llevabas en mano.</p><button class="btn o" style="width:100%;margin-top:9px" data-a="cogeF" data-id="${esc(id)}">Lo cogí de casa</button>`:''}<button class="btn" style="width:100%;margin-top:9px" data-a="mueve" data-id="${esc(id)}">${ic('swap')}Mover</button></div>`:esCaja(c)&&R.cs[id]>0?`<button class="btn" data-a="parte" data-id="${esc(id)}">${ic('home')}Separar en mano y en casa</button>`:''}${(h=>h.length?`<div><div class="pi"><h2>A nombre de otros</h2><strong class="n" style="font-size:17px">${sumaH(h,R,m)}</strong></div><p class="cap" style="margin:3px 0">Es tuyo, pero ya no está en este saldo ni en tu dinero libre.</p>${filasH(h,R)}</div>`:'')(hijas(id))}<div>${l.slice(0,30).map(fila).join('')||'<p class="cap">Sin movimientos todavía.</p>'}${l.length>30?`<button class="lk" data-a="busq" data-q="${esc(c.nombre)}">Ver los ${l.length}</button>`:''}</div>`)}
 function hMeta(id){const p=pro(id);if(!p)return;const x=calc().PR[id],f=pc(p,x),h=hecho(p),l=orden().filter(m=>m.proyecto===id),b=(a,i,t)=>`<button class="btn" data-a="${a}" data-id="${esc(id)}">${ic(i)}${t}</button>`;
  hoja(p.nombre,`<div class="pi"><strong class="n" style="font-size:32px">${eur(x.bal)}</strong><span class="bd n ${f>=1&&p.meta>0||h?'ok':''}">${h?'Completado':p.meta>0?(f>=1?'100 % ¡Listo!':Math.floor(f*100)+' %'):'Sin objetivo'}</span></div>${barra('m-'+id,f*100)}<div class="dato n"><div><small>Apartado</small><b>${eur(x.pres)}</b></div><div><small>Gastado</small><b>${eur(x.g)}</b></div><div><small>Objetivo</small><b>${p.meta>0?eur(p.meta):'—'}</b></div></div>
  <div class="ac4">${h?b('m-abrir','unlock','Reabrir'):b('m-apartar','lock','Apartar')+b('m-gasto','out','Gasto')+(x.bal>0?b('m-liberar','unlock','Liberar'):'')+b('m-cerrar','check','Completar')}${b('m-editar','edit','Editar')}</div><div>${l.map(fila).join('')||'<p class="cap">Aún no hay movimientos en esta meta.</p>'}</div>`)}
@@ -865,7 +884,7 @@ function csv(){const t=v=>{let x=String(v??'');if(/^[=+\-@\t]/.test(x))x="'"+x;r
  return'\ufeff'+[['Fecha','Tipo','Concepto','Categoría','Cuenta','Cuenta de destino','Meta','Importe','Moneda','Importe en euros','Ubicación','Notas'].join(';'),...orden().map(m=>{const n=m.tipo==='gasto'?-1:1;return[m.fecha.split('-').reverse().join('/'),T[m.tipo],t(m.nota),m.tipo==='gasto'?t(catI(catM(m)).n):'',t(cta(m.cuenta)?.nombre),t(cta(m.destino)?.nombre),t(pro(m.proyecto)?.nombre),plano(n*m.importe),monM(m),plano(n*val(m)),t(m.lugar),t(m.detalle)].join(';')})].join('\r\n')}
 const limLimpio=l=>Object.fromEntries(Object.entries(l||{}).filter(([k,v])=>CAT[k]&&+v>0).map(([k,v])=>[k,Math.round(+v)]));
 function limpia(d){const id=v=>/^[\w-]{1,60}$/.test(String(v)),n=v=>Number.isFinite(+v)?Math.round(+v):0,s=(v,k)=>String(v??'').slice(0,k);if(![d.cuentas,d.proyectos,d.movimientos].every(Array.isArray)||(d.ajustes?.pais&&d.ajustes.pais!=='ES'))throw 0;
- return{cuentas:d.cuentas.filter(c=>id(c.id)).map(c=>({id:c.id,nombre:s(c.nombre,30)||'Cuenta',tipo:s(c.tipo,12),archivada:!!c.archivada,...(s(c.de,24).trim()?{de:s(c.de,24).trim()}:{}),...(MON[c.moneda]&&c.moneda!=='EUR'?{moneda:c.moneda}:{})})),proyectos:d.proyectos.filter(p=>id(p.id)).map(p=>({id:p.id,nombre:s(p.nombre,40)||'Meta',meta:Math.max(0,n(p.meta)),color:/^#[0-9a-f]{6}$/i.test(p.color)?p.color:COL[0],completado:!!(p.completado||p.archivado),creado:n(p.creado),...(ICV[p.icono]?{icono:p.icono}:{}),...(p.cerradoEn?{cerradoEn:s(p.cerradoEn,10)}:{})})),
+ return{cuentas:d.cuentas.filter(c=>id(c.id)).map(c=>({id:c.id,nombre:s(c.nombre,30)||'Cuenta',tipo:s(c.tipo,12),archivada:!!c.archivada,...(s(c.de,24).trim()?{de:s(c.de,24).trim()}:{}),...(c.tipo==='efectivo'&&Number.isFinite(c.casa)?{casa:Math.max(0,n(c.casa))}:{}),...(MON[c.moneda]&&c.moneda!=='EUR'?{moneda:c.moneda}:{})})),proyectos:d.proyectos.filter(p=>id(p.id)).map(p=>({id:p.id,nombre:s(p.nombre,40)||'Meta',meta:Math.max(0,n(p.meta)),color:/^#[0-9a-f]{6}$/i.test(p.color)?p.color:COL[0],completado:!!(p.completado||p.archivado),creado:n(p.creado),...(ICV[p.icono]?{icono:p.icono}:{}),...(p.cerradoEn?{cerradoEn:s(p.cerradoEn,10)}:{})})),
  movs:d.movimientos.filter(m=>id(m.id)&&(m.tipo==='gasto'||TIT[m.tipo])&&/^\d{4}-\d\d-\d\d$/.test(m.fecha)).map(m=>{const o={id:m.id,creado:n(m.creado),tipo:m.tipo,fecha:m.fecha,importe:n(m.importe),nota:s(m.nota,120)};for(const k of['cuenta','destino','proyecto'])if(id(m[k]??''))o[k]=m[k];for(const k of['objetivo','recibido','vb'])if(m[k]!=null)o[k]=n(m[k]);if(CAT[m.cat]||LEG[m.cat])o.cat=m.cat;if(m.catMano===true)o.catMano=true;if(m.lugar)o.lugar=s(m.lugar,60);if(m.detalle)o.detalle=s(m.detalle,300);return o}),
  perfil:d.ajustes?.perfil?per(d.ajustes.perfil):S.perfil,
  limites:d.ajustes?.limites?limLimpio(d.ajustes.limites):S.limites,
@@ -1378,7 +1397,7 @@ function respGastos({cta, pry, kws=[], per, orig={}}, A){
 }
 function respCuenta(c, A){
  const v = A.R.cs[c.id]||0, vb = A.R.cb[c.id]||0, mc = mon(c), ms = recientes(S.movs.filter(m=>m.cuenta===c.id||m.destino===c.id)), g = ms.filter(m=>m.tipo==='gasto'), mes = enPeriodo(g, leerPeriodo('mes'));
- return `En <b>${esc(c.nombre)}</b> tienes <b>${eur(v,mc)}</b>${mc!==monP()&&tasa(mc)?` (unos ${eur(vb)})`:''}${c.de?`. Está a nombre de ${esc(c.de)}: es tuyo, pero no cuenta en tu dinero libre`:vb>=0&&vb<=A.R.total&&A.R.total>0?`, el ${Math.round(vb/A.R.total*100)} % de todo tu dinero`:''}.<br>${mes.length?`Este mes has gastado ${eur(mes.reduce((s,m)=>s+m.importe,0),mc)} con ella, en ${veces(mes.length)}.`:'Este mes no has gastado nada desde aquí.'}${ms.length?`<br>Últimos movimientos:<ul>${ms.slice(0,3).map(m=>{ const n = m.tipo==='gasto' || (m.tipo==='transferencia' && m.cuenta===c.id) || m.importe<0; return `<li>${m.tipo==='gasto'?nomMov(m):esc(m.nota||TIPOS[m.tipo])}: <b>${n?'−':'+'}${m.tipo==='transferencia'&&m.destino===c.id?eur(m.recibido??m.importe,mc):eur(Math.abs(m.importe),mc)}</b> <span class="cap">${fCorta(m.fecha)}</span></li>`; }).join('')}</ul>`:''}`;
+ return `En <b>${esc(c.nombre)}</b> tienes <b>${eur(v,mc)}</b>${X.partido(c)?`: en mano ${eur(X.enMano(c,A.R),mc)} y en casa ${eur(c.casa,mc)}`:''}${mc!==monP()&&tasa(mc)?` (unos ${eur(vb)})`:''}${c.de?`. Está a nombre de ${esc(c.de)}: es tuyo, pero no cuenta en tu dinero libre`:vb>=0&&vb<=A.R.total&&A.R.total>0?`, el ${Math.round(vb/A.R.total*100)} % de todo tu dinero`:''}.<br>${mes.length?`Este mes has gastado ${eur(mes.reduce((s,m)=>s+m.importe,0),mc)} con ella, en ${veces(mes.length)}.`:'Este mes no has gastado nada desde aquí.'}${ms.length?`<br>Últimos movimientos:<ul>${ms.slice(0,3).map(m=>{ const n = m.tipo==='gasto' || (m.tipo==='transferencia' && m.cuenta===c.id) || m.importe<0; return `<li>${m.tipo==='gasto'?nomMov(m):esc(m.nota||TIPOS[m.tipo])}: <b>${n?'−':'+'}${m.tipo==='transferencia'&&m.destino===c.id?eur(m.recibido??m.importe,mc):eur(Math.abs(m.importe),mc)}</b> <span class="cap">${fCorta(m.fecha)}</span></li>`; }).join('')}</ul>`:''}`;
 }
 /* cuánto se puede apartar sin bajar del 15 % de dinero libre */
 const margenApartar = R => Math.max(0, Math.floor(R.libre - Math.max(0,R.total)*.15));
@@ -1421,7 +1440,7 @@ function simular(E, A){
 function respGeneral(que, A, per){
  const R = A.R;
  if (que==='libre') return `Tienes <b>${eur(R.libre)}</b> de dinero libre (${eur(R.total)} en cuentas menos ${eur(R.asignado)} apartados).${R.libre>0?` Repartido hasta fin de mes son unos <b>${eur(A.diario)} al día</b>.`:' Conviene liberar algo de un proyecto o esperar a tu próximo ingreso.'}`;
- if (que==='saldo') return `En total tienes <b>${eur(R.todo)}</b>:<ul>${S.cuentas.filter(c=>!c.archivada||R.cs[c.id]).map(c=>`<li><b>${esc(c.nombre)}</b>: ${eur(R.cs[c.id],mon(c))}</li>`).join('')}</ul>De ese dinero, ${R.fuera?`${eur(R.fuera)} están a nombre de otras personas, `:''}${eur(R.asignado)} están apartados y <b>${eur(R.libre)}</b> están libres.`;
+ if (que==='saldo') return `En total tienes <b>${eur(R.todo)}</b>:<ul>${S.cuentas.filter(c=>!c.archivada||R.cs[c.id]).map(c=>`<li><b>${esc(c.nombre)}</b>: ${eur(R.cs[c.id],mon(c))}${X.partido(c)?` (en mano ${eur(X.enMano(c,R),mon(c))}, en casa ${eur(c.casa,mon(c))})`:''}</li>`).join('')}</ul>De ese dinero, ${R.fuera?`${eur(R.fuera)} están a nombre de otras personas, `:''}${eur(R.asignado)} están apartados y <b>${eur(R.libre)}</b> están libres.`;
  if (que==='ingresos') { const p = per || leerPeriodo('mes'), l = recientes(enPeriodo(S.movs.filter(m=>m.tipo==='ingreso'), p)), u = recientes(S.movs.filter(m=>m.tipo==='ingreso'))[0];
   if (!l.length) return `No has registrado ingresos ${p.n}.${u?` El último fue ${esc(u.nota||'un ingreso')}, de ${eur(u.importe,monM(u))}, el ${fCorta(u.fecha)}.`:' Añádelos con el botón + para que mis cálculos sean más precisos.'}`;
   const g = sumar(enPeriodo(S.movs.filter(m=>m.tipo==='gasto'), p)), t = sumar(l);
@@ -1897,6 +1916,7 @@ function respGuardado(m, R){
  else if (p) h += `<b>${esc(p.nombre)}</b> tiene ahora <b>${eur(R.PR[p.id].bal)}</b> disponibles.`;
  else h += `Tu dinero libre es ahora de <b>${eur(R.libre)}</b>.`;
  h += `<br>Saldo en ${esc(c.nombre)}: ${eur(sc,mon(c))}.`;
+ if (m.tipo==='gasto' && X.partido(c) && c.casa && X.enMano(c,R)<0 && sc>=0) h += `<br>Llevabas menos en mano: faltan <b>${eur(-X.enMano(c,R),mon(c))}</b>.<button type="button" class="btn" data-act="caja-coge" data-id="${esc(c.id)}">Los cogí de casa</button>`;
  if (sc<0) h += ' Está en negativo: comprueba si pagaste con otra tarjeta o ajusta su saldo.';
  return h;
 }
@@ -1992,6 +2012,103 @@ const PRIORIDADES = [
 let trasResponder = null; /* acción que se ejecuta después de pintar la respuesta */
 const regPendiente = () => { for (let i=CHAT.length-1; i>=0 && i>=CHAT.length-8; i--) { const m = CHAT[i]; if (m.quien!=='a' || m.social) continue; const l = (m.regs||[]).filter(r=>r.estado==='pend'); return l.length===1 ? l[0] : null; } return null; };
 let ultimaPrioridad = -1; /* -1 = cortesía o respuesta de reserva */
+/* ---------- efectivo en mano y en casa ---------- */
+let espCaja = null;
+const caja = () => visiblesActivas().find(c=>X.esCaja(c)), dosCaja = (c, R) => `En mano <b>${eur(X.enMano(c,R),mon(c))}</b> y en casa <b>${eur(c.casa,mon(c))}</b>`;
+function ordenCaja(txt, x, A){
+ const c = caja(), t = base0(txt), ws = palabras(t), esp = espCaja && turno-espCaja.turno<=1 ? espCaja : null; espCaja = null; if (!c || metasVivas().some(p=>palabras(p.nombre).includes('casa'))) return null;
+ const R = A.R, n = x.importes.find(n=>n.v>0 && !n.sinTasa), todo = /\btodo\b/.test(t); let v = n ? conv(n.v, monP(), mon(c)) || 0 : 0;
+ const lugar = /\b(?:en|de|desde) (?:mi |la )?casa\b/.test(t), mano = /\ben (?:la |mi )?(?:mano|cartera|billetera)\b|\ben el bolsillo\b|\bencima\b/.test(t);
+ if ((lugar||mano) && /\b(?:cuanto|cuanta|que|tengo|llevo|hay|queda)\b/.test(t) && !v && !/\b(?:gast|pag|compr|cost|cobr|sac|guard|dej|cog|met)\w*/.test(t)) return X.partido(c) ? `${dosCaja(c,R)}. En total, <b>${eur(R.cs[c.id],mon(c))}</b> en efectivo.` : pideParte();
+ const coge = lugar && /\b(?:de|desde) (?:mi |la )?casa\b/.test(t) && /\b(?:saque|saco|sacar|saca|sacado|cogi|cojo|coger|coge|cogido|agarre|agarro|agarrar|tome|tomo|traje|traigo|retire)\b/.test(t);
+ const guarda = lugar && /\ben (?:mi |la )?casa\b/.test(t) && /\b(?:guarde|guardo|guardar|guarda|guardado|deje|dejo|dejar|deja|dejado|meti|meto|meter|mete|puse|pongo|poner|pon)\b/.test(t);
+ const LLENO = new Set('a al con de del desde e el en es ese eso esta la las le lo los me mi mis para por que se un una unos y ya no he hoy ayer ahora quiero quisiera necesito puedes porfa favor mano casa efectivo dinero plata cash euro euros eur soles todo tengo lo otros mas ah oye buho bolsillo cartera billetera encima saque saco sacar saca sacado cogi cojo coger coge cogido agarre agarro agarrar tome tomo traje traigo retire guarde guardo guardar guarda guardado deje dejo dejar deja dejado meti meto meter mete puse pongo poner pon'.split(' '));
+ const resto = ws.filter(w=>!/\d/.test(w) && !LLENO.has(w) && !NUM_U[w] && !NUM_P[w]);
+ let dir = coge ? 'coger' : guarda ? 'guardar' : esp && !resto.length && (v||todo) ? esp.dir : ''; if (!dir || resto.length) return null;
+ if (!X.partido(c)) return pideParte();
+ const M = Math.max(0, X.enMano(c,R)), hay = dir==='coger' ? c.casa : M, sitio = dir==='coger' ? 'casa' : 'mano';
+ if (!hay) return `No tienes efectivo en ${sitio}. ${dosCaja(c,R)}.`; if (!v && todo) v = hay;
+ if (!v) { espCaja = {dir, turno}; return `¿Cuánto ${dir==='coger'?'has cogido de casa':'has guardado en casa'}? ${dosCaja(c,R)}.`; }
+ const corto = v>hay; if (corto) v = hay; ordenes = {id:nid(), estado:'pend', tipo:dir, caja:c.id, v};
+ return corto ? `En ${sitio} solo tienes <b>${eur(hay,mon(c))}</b>. ¿Lo muevo todo?` : `Revísalo y confírmalo, ${yo()}:`;
+}
+const pideParte = () => { const c = caja(); return `Primero dime cuánto llevas en mano y lo demás lo pongo en casa.<button type="button" class="btn" data-a="parte" data-id="${esc(c.id)}">${ic('home')}Separar mi efectivo</button>`; };
+function tarjetaCaja(o){
+ const c = cuenta(o.caja); if (!c) return ''; const t = o.tipo==='coger'?'Coger de casa':'Guardar en casa', m = mon(c), d = `data-o="${o.id}"`, R = calc(), k = o.tipo==='coger'?o.v:-o.v, M = X.enMano(c,R);
+ if (o.estado!=='pend') { const ok = o.estado==='ok'; return `<div class="reg fin ${ok?'':'off'}"><span class="okc">${ic(ok?'check':'x')}</span><span><b>${t} · <span class="num">${eur(o.v,m)}</span></b><small>${ok?'Hecho':o.estado==='des'?'Deshecho':o.estado==='guardando'?'Guardando…':'Descartado'}</small></span>${ok?`<button type="button" class="lk" data-act="ord-des" ${d}>Deshacer</button>`:''}</div>`; }
+ return `<div class="reg"><div class="reg-h"><span class="ic" style="--k:#d4af37">${ic('home')}</span><div style="flex:1"><b>${t}</b></div><span class="n" style="font-size:21px;font-weight:600">${eur(o.v,m)}</span></div><ul class="cap" style="margin:0"><li>En mano: ${eur(M,m)} → <b>${eur(M+k,m)}</b></li><li>En casa: ${eur(c.casa,m)} → <b>${eur(c.casa-k,m)}</b></li></ul><button type="button" class="btn o" data-act="ord-ok" ${d}>${ic('check')}Confirmar</button><button type="button" class="lk no" data-act="ord-no" ${d}>Descartar</button></div>`;
+}
+async function confirmaCaja(o){
+ const c = cuenta(o.caja), R = calc(); if (!X.partido(c)) return; const hay = o.tipo==='coger'?c.casa:X.enMano(c,R);
+ if (o.v>hay) { o.estado = 'no'; CHAT.push({quien:'a', html:'Ha cambiado algo y ya no hay tanto. Dímelo otra vez, por favor.'}); return pintarChat(); }
+ o.estado = 'guardando'; pintarChat(); if (await X.ponCasa(c.id, c.casa+(o.tipo==='coger'?-o.v:o.v))===false) { o.estado = 'pend'; pintarChat(); return X.toast('No se ha podido guardar'); }
+ o.estado = 'ok'; crudo = true; try { CHAT.push({quien:'a', html:`¡Listo, ${yo()}! ${dosCaja(cuenta(o.caja),calc())}. Tu dinero libre no cambia.`}); } finally { crudo = false; }
+ pintarChat(); const b = $('#adv-body'); if (b) b.scrollTo({top:b.scrollHeight, behavior:animar()?'smooth':'auto'});
+}
+/* ---------- órdenes sobre metas: liberar, apartar y pasar dinero de una a otra ---------- */
+const OM = {
+ lib: /^(?:liber(?:a|ar|es|e|ame|alo|ale|arle|arme|arlo)|quit(?:a|ar|es|ale|ales|arle|alo|ame|arlo)|sac(?:a|ar|ale|arle|ame|alo|arlo)|saques|retir(?:a|ar|es|ale|arle|alo)|rest(?:a|ar|es|ale|arle)|descuent(?:a|ale|es)|descontar(?:le)?|devuelv(?:e|as|elo))$/,
+ apa: /^(?:apart(?:a|ale|ame|alo|es)|asign(?:a|ale|es)|reserv(?:a|ale|ame|es)|guard(?:a|ale|ame|es)|met(?:e|ele|eme|as)|pon(?:le|me)?|pongas|anad(?:e|ele|as)|agreg(?:a|ale)|agregues|sum(?:a|ale|es)|ahorra)$/,
+ mov: /^(?:pas(?:a|ale|alo|es|ar|arlo)|muev(?:e|elo|as)|mover(?:lo)?|cambi(?:a|alo|es)|traspas(?:a|ar|es))$/,
+ relleno: new Set('a al ante con de del desde e el en es ese esa eso esta este hacia la las le lo los me mi mis o para pero por que se si su tu un una unos y ya no ah oye mira buho amigo quiero quisiera quieres necesito puedes podrias refiero referia digo dije decia era favor porfa porfavor ahora hoy entonces mejor tambien solo todo toda todos dinero plata pasta libre disponible meta metas proyecto proyectos apartado apartados apartada ahorrado ahorro ahorros hucha guardado euro euros eur otra otros mas ahi alli tengo tenia hay luego despues cosa lado viaje'.split(' '))};
+let espOM = null, ultImp = null; /* orden a medias (falta la meta o el importe) y último importe hablado */
+const metasVivas = () => S.proyectos.filter(p=>!hecho(p));
+function ordenMeta(txt, x, A){
+ const ws = palabras(base0(txt)), R = A.R, esp = espOM && turno-espOM.turno<=1 ? espOM : null, antes = ultImp && turno-ultImp.turno<=2 ? ultImp.v : 0; espOM = null;
+ const imp = x.importes.find(n=>n.v>0 && !n.sinTasa)?.v || 0; if (imp) ultImp = {v:imp, turno};
+ /* metas nombradas, en el orden en que aparecen */
+ let l = metasVivas(), q = ws.slice(); const M = [];
+ for (let i=0;i<2;i++) { const f = buscarEntidad(l, q); if (!f) break; const pos = Math.min(...ws.map((w,k)=>f.quitar.has(w)?k:99)); M.push({p:f.e, pos, quitar:f.quitar}); l = l.filter(p=>p!==f.e); q = q.filter(w=>!f.quitar.has(w)); }
+ M.sort((a,b)=>a.pos-b.pos);
+ const V = k => ws.findIndex(w=>OM[k].test(w) && !M.some(m=>m.quitar.has(w))), lib = V('lib'), apa = V('apa'), mov = V('mov'), hay = lib>=0||apa>=0||mov>=0;
+ const resto = ws.filter((w,i)=>!/\d/.test(w) && i!==lib && i!==apa && i!==mov && !OM.lib.test(w) && !OM.mov.test(w) && !OM.relleno.has(w) && !M.some(m=>m.quitar.has(w)) && !NUM_U[w] && !NUM_P[w]);
+ /* respuesta corta a «¿cuánto?» o «¿de qué meta?» */
+ if (esp && !hay && !resto.length && (imp || M.length || /\btodo\b/.test(ws.join(' ')))) { const p = esp.p || M[0]?.p, v = imp || (/\btodo\b/.test(ws.join(' ')) && p ? R.PR[p.id].bal : esp.v); return hazOM(esp.tipo, p, esp.q, v, R); }
+ if (!hay || x.capaz || /\b(?:cuanto|cuanta|cuantos|puedo|podria|deberia|conviene|debo|gastos?|ingresos?|compras?|movimientos?|cuando)\b/.test(ws.join(' '))) return null;
+ if (resto.length && (apa>=0 && lib<0 || !M.length)) return null;
+ const ant = m => ws.slice(Math.max(0,m.pos-3), m.pos).reverse().find(w=>/^(?:a|al|para|hacia|de|del|desde|en)$/.test(w)), haciaM = m => /^(?:a|al|para|hacia|en)$/.test(ant(m)||''), iL = ws.indexOf('libre');
+ let tipo, p = M[0]?.p, q2 = null;
+ if (M.length===2) { tipo = 'pasar'; const [a,b] = M; [p,q2] = haciaM(a) && !haciaM(b) ? [b.p,a.p] : [a.p,b.p]; }
+ else if (lib>=0 && !(apa>=0 && apa>lib)) tipo = 'liberar';
+ else if (mov>=0 && apa<0) { if (iL<0 && !M.length) return null; tipo = iL>=0 && (!M.length || iL>M[0].pos) && !(M.length && haciaM(M[0])) ? 'liberar' : 'asignar'; }
+ else tipo = 'asignar';
+ /* sin meta en la frase, vale la última de la que se habló */
+ if (!p) { if (/^devuelv/.test(ws[lib]||'') && iL<0) return null; const vivo = activoVivo(); if (vivo && turno-proyectoActivo.turno<=3) p = vivo; else if (tipo==='asignar' && !/\b(?:metas?|proyectos?|apart\w+|reserv\w+|ahorra)\b/.test(ws.join(' '))) return null; }
+ return hazOM(tipo, p, q2, imp || (/\btod[oa]\b/.test(ws.join(' ')) && p && tipo!=='asignar' ? R.PR[p.id].bal : 0) || antes, R);
+}
+let ordenes = null; /* ficha que acompaña a la respuesta */
+function hazOM(tipo, p, q, v, R){
+ const verbo = {liberar:'libere', asignar:'aparte', pasar:'pase'}[tipo];
+ if (!p) { const l = metasVivas().filter(m=>tipo==='asignar' || R.PR[m.id].bal>0); if (!l.length) return tipo==='asignar' ? 'No tienes metas en curso. Crea una desde Metas y te ayudo a apartar dinero.' : 'Ahora mismo no tienes dinero apartado en ninguna meta.';
+  espOM = {tipo, p:null, q, v, turno}; return `¿${tipo==='asignar'?'Para':'De'} qué meta quieres que ${verbo} ${v?`<b>${eur(v)}</b>`:'dinero'}?<span class="bsug">${l.slice(0,6).map(m=>`<button class="pl" data-act="preg-txt" data-t="${esc(m.nombre)}">${esc(m.nombre)}</button>`).join('')}</span>`; }
+ activar(p.id); ultimoProyecto = {id:p.id, turno}; const bal = R.PR[p.id].bal, saca = tipo!=='asignar';
+ if (saca && bal<=0) return `En <b>${esc(p.nombre)}</b> no hay dinero apartado, así que no hay nada que ${tipo==='pasar'?'pasar':'liberar'}.`;
+ if (!v) { espOM = {tipo, p, q, turno}; return `¿Cuánto quieres que ${verbo} ${saca?'de':'para'} <b>${esc(p.nombre)}</b>?${saca?` Ahora tiene <b>${eur(bal)}</b>. Si es todo, dime «todo».`:` Tienes <b>${eur(R.libre)}</b> de dinero libre.`}`; }
+ const corto = saca && v>bal; if (corto) v = bal;
+ ordenes = {id:nid(), estado:'pend', tipo, p:p.id, q:q?.id||'', v};
+ return corto ? `En <b>${esc(p.nombre)}</b> solo hay <b>${eur(bal)}</b>. ¿Lo muevo todo?` : `Revísalo y confírmalo, ${yo()}:`;
+}
+const buscaO = id => CHAT.find(m=>m.ord?.id===id)?.ord, ordPend = () => { const m = CHAT.filter(m=>m.quien==='a').pop(); return m?.ord?.estado==='pend' ? m.ord : null; };
+function tarjetaO(o){
+ if (o.caja) return tarjetaCaja(o);
+ const p = proyecto(o.p), q = proyecto(o.q); if (!p) return ''; const t = o.tipo==='liberar' ? `Liberar de ${esc(p.nombre)}` : o.tipo==='asignar' ? `Apartar para ${esc(p.nombre)}` : `De ${esc(p.nombre)} a ${esc(q?.nombre)}`, d = `data-o="${o.id}"`;
+ if (o.estado!=='pend') { const ok = o.estado==='ok'; return `<div class="reg fin ${ok?'':'off'}"><span class="okc">${ic(ok?'check':'x')}</span><span><b>${t} · <span class="num">${eur(o.v)}</span></b><small>${ok?'Hecho':o.estado==='des'?'Deshecho':o.estado==='guardando'?'Guardando…':'Descartado'}</small></span>${ok?`<button type="button" class="lk" data-act="ord-des" ${d}>Deshacer</button>`:''}</div>`; }
+ const R = calc(), f = (n,a,b) => `<li>${n}: ${eur(a)} → <b>${eur(b)}</b></li>`, L = o.tipo==='liberar'?R.libre+o.v:R.libre-o.v;
+ return `<div class="reg"><div class="reg-h"><span class="ic" style="--k:#d4af37">${ic(o.tipo==='liberar'?'unlock':o.tipo==='asignar'?'lock':'swap')}</span><div style="flex:1"><b>${t}</b></div><span class="n" style="font-size:21px;font-weight:600">${eur(o.v)}</span></div>
+  <ul class="cap" style="margin:0">${f(esc(p.nombre), R.PR[p.id].bal, R.PR[p.id].bal+(o.tipo==='asignar'?o.v:-o.v))}${q?f(esc(q.nombre), R.PR[q.id].bal, R.PR[q.id].bal+o.v):f('Dinero libre', R.libre, L)}</ul>${o.tipo==='asignar'&&L<0?'<p class="hint w">Vas a apartar más de lo que tienes libre.</p>':''}
+  <button type="button" class="btn o" data-act="ord-ok" ${d}>${ic('check')}Confirmar</button><button type="button" class="lk no" data-act="ord-no" ${d}>Descartar</button></div>`;
+}
+async function confirmaO(id){
+ const o = buscaO(id); if (!o || o.estado!=='pend') return; if (o.caja) return confirmaCaja(o); const R = calc(), p = proyecto(o.p); if (!p) return;
+ if (o.tipo!=='asignar' && o.v>R.PR[p.id].bal) { o.estado = 'no'; CHAT.push({quien:'a', html:`Ha cambiado algo: en <b>${esc(p.nombre)}</b> ya solo hay ${eur(R.PR[p.id].bal)}. Dímelo otra vez con esa cantidad.`}); return pintarChat(); }
+ o.estado = 'guardando'; pintarChat(); const mk = (tipo, proy, n) => ({id:o.id+n, creado:Date.now()+n, tipo, fecha:hoy(), proyecto:proy, importe:o.v, nota:''});
+ const L = o.tipo==='pasar' ? [mk('liberar',o.p,0), mk('asignar',o.q,1)] : [mk(o.tipo,o.p,0)], hechos = [];
+ for (const m of L) { if (await store.mov(m)===false) { for (const h of hechos) await store.borrar(h); o.estado = 'pend'; pintarChat(); return X.toast('No se ha podido guardar'); } hechos.push(m.id); }
+ o.movs = hechos; o.estado = 'ok'; const N = calc(); crudo = true;
+ try { CHAT.push({quien:'a', html:`¡Listo, ${yo()}! En <b>${esc(p.nombre)}</b> quedan <b>${eur(N.PR[p.id].bal)}</b>${o.q?` y en <b>${esc(proyecto(o.q)?.nombre)}</b> hay <b>${eur(N.PR[o.q].bal)}</b>. Tu dinero libre no cambia.`:`. Tu dinero libre es ahora de <b>${eur(N.libre)}</b>.`}`}); } finally { crudo = false; }
+ pintarChat(); const b = $('#adv-body'); if (b) b.scrollTo({top:b.scrollHeight, behavior:animar()?'smooth':'auto'});
+}
+async function deshaceO(id){ const o = buscaO(id); if (!o || o.estado!=='ok') return; o.estado = 'des'; pintarChat(); if (o.caja) { const c = cuenta(o.caja); await X.ponCasa(c.id, c.casa+(o.tipo==='coger'?o.v:-o.v)); return pintarChat(); } for (const m of [...o.movs].reverse()) await store.borrar(m); pintarChat(); }
 /* «¿cuánto dinero mío tienen otros?», «¿cuánto me guarda Ana?» */
 function respAjeno(t){
  const l = S.cuentas.filter(c=>c.de && !c.archivada), ws = palabras(t); if (!l.length || /\d|\b(?:gast|pag|ingres|cobr|compr|prest|deb|transf|envi|mand)\w*/.test(t)) return '';
@@ -2002,7 +2119,9 @@ function respAjeno(t){
 }
 function interpretar(txt){
  ultimaPrioridad = -1; borradores = []; ultimoSocial = null;
- const crudoT = base0(txt), pendiente = regPendiente();
+ const crudoT = base0(txt), pendiente = regPendiente(), oP = ordPend(); ordenes = null;
+ if (oP && /^(?:si|dale|vale|ok|si dale|confirm\w*|hazlo|si,? (?:confirm|hazlo|liber|apart)\w*)$/.test(crudoT)) { trasResponder = () => confirmaO(oP.id); return `Voy a ello, ${yo()}.`; }
+ if (oP && /^(?:no|cancel\w*|descart\w*|olvidal[oa]|no,? (?:cancel|descart)\w*)$/.test(crudoT)) { oP.estado = 'no'; return `Descartado, ${yo()}. No he cambiado nada.`; }
  /* con una tarjeta sin confirmar, «sí, guárdalo» o «cancélalo» responden a ella */
  if (pendiente && /^(?:si|dale|si dale|confirm\w*|guard\w*|hazlo|registral[oa]|si,? (?:confirm|guard|registr)\w*)$/.test(crudoT)) { trasResponder = () => confirmarReg(pendiente.id); return `Voy a ello, ${yo()}.`; }
  if (pendiente && /^(?:no|cancel\w*|descart\w*|borral[oa]|olvidal[oa]|no,? (?:cancel|descart|borr)\w*)$/.test(crudoT)) { pendiente.estado = 'no'; return `Descartado, ${yo()}. No he guardado nada.`; }
@@ -2011,6 +2130,8 @@ function interpretar(txt){
  turno++;
  const A = analizar(), x = extraer(txt, A);
  x.prev = ctxChat; ctxChat = null;
+ const oc = ordenCaja(txt, x, A); if (oc) return oc;
+ const om = ordenMeta(txt, x, A); if (om) return om;
  x.cajero = x.importes.length===1 && S.cuentas.length>1 && /\b(?:saque|he sacado|retire|he retirado|sacar|retirar|saco)\b.*\b(?:cajero|efectivo|banco|atm)\b/.test(x.t0);
  x.reg = x.cajero ? null : detectarRegistro(txt, x);
  x.E = x.reg || x.cajero ? null : escenarioDe(x);
@@ -2152,7 +2273,7 @@ function ocultarCifras(h){
 function pintarBurbuja(m){
  let h = m.html.replace(/\u0001(-?\d+)\|(\w+)\u0001/g, (_,c,mo)=>eur(Number(c),mo));
  if (S.priv) { h = h.replace(RE_EUR, mascara()); if (m.quien==='u') h = ocultarCifras(h); }
- return m.quien==='u' ? `<div class="brow-u"><div class="bub u">${h}</div></div>` : `<div class="brow-a ${m.regs?.length?'conreg':''}">${cara()}<div class="bub a">${metas(h)}${(m.regs||[]).map(tarjetaReg).join('')}</div></div>`;
+ return m.quien==='u' ? `<div class="brow-u"><div class="bub u">${h}</div></div>` : `<div class="brow-a ${m.regs?.length||m.ord?'conreg':''}">${cara()}<div class="bub a">${metas(h)}${(m.regs||[]).map(tarjetaReg).join('')}${m.ord?tarjetaO(m.ord):''}</div></div>`;
 }
 function pintarChat(){
  const ch = $('#chat'); if (!ch) return;
@@ -2173,7 +2294,7 @@ function piensa(txt){
  try { html = interpretar(txt); }
  catch(e) { console.error(e); X.duda(txt,'no'); fallo = true; html = 'No he podido calcular esa respuesta. Prueba a preguntarlo de otra forma.'; }
  finally { crudo = false; }
- const m = {quien:'a', html, q:fallo||ultimoSocial||borradores.length||trasResponder?'':txt, social:!!ultimoSocial, regs:borradores.map(m=>({id:nid(), estado:'pend', m}))}; borradores = []; return m;
+ const m = {quien:'a', html, q:fallo||ultimoSocial||borradores.length||ordenes||trasResponder?'':txt, ...(ordenes?{ord:ordenes}:{}), social:!!ultimoSocial, regs:borradores.map(m=>({id:nid(), estado:'pend', m}))}; borradores = []; return m;
 }
 function enviar(txt){
  txt = String(txt||'').trim().slice(0,200); if (!txt || pensando) return false;
@@ -2182,8 +2303,8 @@ function enviar(txt){
  setTimeout(() => {
   CHAT.push(piensa(txt)); pensando = false; pintarChat();
   if (trasResponder) { const f = trasResponder; trasResponder = null; f(); return; }
-  const conReg = CHAT[CHAT.length-1].regs.length>0; bajarChat(conReg);
-  if (conReg) [...document.querySelectorAll('#chat .bub.a')].pop().querySelector('[data-act=reg-ok]').scrollIntoView({block:'nearest'}); /* que el botón de confirmar quede a la vista */
+  const uM = CHAT[CHAT.length-1], conReg = uM.regs.length>0 || !!uM.ord; bajarChat(conReg);
+  if (conReg) [...document.querySelectorAll('#chat .bub.a')].pop().querySelector('[data-act=reg-ok],[data-act=ord-ok]')?.scrollIntoView({block:'nearest'}); /* que el botón de confirmar quede a la vista */
  }, 300 + Math.random()*200);
  return true;
 }
@@ -2205,6 +2326,8 @@ function abrir(){
 }
 const abrirAsesor = abrir, pintarPanel = () => {};
 const ACT = {
+ 'caja-coge':async b=>{ const c = cuenta(b.dataset.id), v = X.faltaMano(c?.id); b.disabled = true; if (v && await X.ponCasa(c.id, c.casa-v)!==false) { CHAT.push({quien:'a', html:`Hecho. ${dosCaja(cuenta(c.id),calc())}.`}); pintarChat(); const q = $('#adv-body'); q.scrollTop = q.scrollHeight; } },
+ 'ord-ok':b=>confirmaO(b.dataset.o), 'ord-des':b=>deshaceO(b.dataset.o), 'ord-no':b=>{ const o = buscaO(b.dataset.o); if (o) { o.estado = 'no'; pintarChat(); } },
  ...ozAcc,
  nora:()=>{ const m = CHAT[CHAT.length-1]; if (!m?.q) return; X.duda(m.q,'mal',m.html.replace(/\u0001[^\u0001]*\u0001/g,'0')); m.q = ''; CHAT.push({quien:'a', html:`Perdona, ${yo()}. Lo apunto para mejorar. Prueba a decírmelo con otras palabras.`}); pintarChat(); const c = $('#adv-body'); if (c) c.scrollTop = c.scrollHeight; },
  'reg-ok':b=>confirmarReg(b.dataset.r), 'reg-des':b=>deshacerReg(b.dataset.r), 'pend-ok':b=>cobrarPendiente(b.dataset.id),
@@ -2218,7 +2341,7 @@ document.addEventListener('input', e => { if (e.target.dataset?.rk) editarReg(e.
 document.addEventListener('change', e => { if (e.target.dataset?.rk==='cuenta') pintarChat(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) cancelarVoz(); });
 return {abrir, hablar, suelta, ozAcc, recomendaciones, cancelarVoz, pregunta:t=>{ abrir(); enviar(t); }};
-})({S,ic,db,duda,toast,hoja,cierra,fMov,fMeta,planReparto,icoP,saludo,QUIETO,BUHO:$('#orbe').innerHTML});
+})({S,ic,db,duda,partido,enMano,ponCasa,esCaja,faltaMano,toast,hoja,cierra,fMov,fMeta,planReparto,icoP,saludo,QUIETO,BUHO:$('#orbe').innerHTML});
 
 /* ===== acciones ===== */
 const parte=(id,f)=>{const e=$(id);if(e){e.innerHTML=f();vivos(e);ULT=cuerpo()}};
@@ -2229,7 +2352,7 @@ function desliza(a){const nu=[],mv=[];for(const x of filasDe('#lm')){if(!aLaVist
 function lista(todo){const e=$('#lm');if(!e)return;const h=listaM();if(h===e.innerHTML_)return;const a=todo?new Map():foto();e.innerHTML=h;e.innerHTML_=h;ULT=cuerpo();desliza(a)}
 let PV=0;
 const ACC={
- asesor:hAsesor,chat:()=>ASESOR.abrir(),pega(){const t=$('#j-t').value.trim();t?importa(t):queja('Pega primero la copia en el cuadro.')},vaciar:hVaciar,...DUD,...WEB,perfil:()=>hPerfil(),ajustes:hAjustes,anadir:hAnadir,cierra,exporta,
+ asesor:hAsesor,chat:()=>ASESOR.abrir(),pega(){const t=$('#j-t').value.trim();t?importa(t):queja('Pega primero la copia en el cuadro.')},vaciar:hVaciar,...DUD,...WEB,parte:d=>hParte(d.id),mueve:d=>hMueve(d.id),cogeF:d=>{cierra();cogeFalta(d.id)},perfil:()=>hPerfil(),ajustes:hAjustes,anadir:hAnadir,cierra,exporta,
  priv(){if(PV)return;const vis=()=>[...$$('#app .n'),...$$('#gra text')].filter(aLaVista),cam=()=>{PV=0;S.priv=!S.priv;pinta();vis().forEach(e=>anima(e,[{filter:'blur(10px)',opacity:0},{filter:'blur(0)',opacity:1}],{duration:380}))};if(QUIETO.matches)return cam();$('#b-priv').innerHTML=ic(S.priv?'eye':'eyeoff');vis().forEach(e=>e.classList.add('vel'));PV=setTimeout(cam,185)},
  privAbrir(d,b){const v=!ls.get('privAbrir',!!viejo('mf-prefs')?.privAbrir);ls.set('privAbrir',v);b.setAttribute('aria-checked',v)},
  fil(d){V.f=d.k;$$('.fil .pl').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===V.f));lista(true)},limpia(){V.f='todos';V.q='';pinta()},
